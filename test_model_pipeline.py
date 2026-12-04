@@ -13,22 +13,24 @@ from model_pipeline import (
 
 
 def _sample_churn_df(rows: int = 20) -> pd.DataFrame:
-    return pd.DataFrame({
-        "RowNumber": np.arange(1, rows + 1),
-        "CustomerId": np.arange(1000, 1000 + rows),
-        "Surname": [f"User{i}" for i in range(rows)],
-        "CreditScore": np.linspace(500, 800, rows),
-        "Geography": ["France" if i % 2 == 0 else "Spain" for i in range(rows)],
-        "Gender": ["Male" if i % 2 == 0 else "Female" for i in range(rows)],
-        "Age": np.linspace(22, 60, rows),
-        "Tenure": np.arange(rows) % 10,
-        "Balance": np.linspace(0, 120000, rows),
-        "NumOfProducts": (np.arange(rows) % 3) + 1,
-        "HasCrCard": np.arange(rows) % 2,
-        "IsActiveMember": (np.arange(rows) + 1) % 2,
-        "EstimatedSalary": np.linspace(20000, 150000, rows),
-        "Exited": np.arange(rows) % 2,
-    })
+    return pd.DataFrame(
+        {
+            "RowNumber": np.arange(1, rows + 1),
+            "CustomerId": np.arange(1000, 1000 + rows),
+            "Surname": [f"User{i}" for i in range(rows)],
+            "CreditScore": np.linspace(500, 800, rows),
+            "Geography": ["France" if i % 2 == 0 else "Spain" for i in range(rows)],
+            "Gender": ["Male" if i % 2 == 0 else "Female" for i in range(rows)],
+            "Age": np.linspace(22, 60, rows),
+            "Tenure": np.arange(rows) % 10,
+            "Balance": np.linspace(0, 120000, rows),
+            "NumOfProducts": (np.arange(rows) % 3) + 1,
+            "HasCrCard": np.arange(rows) % 2,
+            "IsActiveMember": (np.arange(rows) + 1) % 2,
+            "EstimatedSalary": np.linspace(20000, 150000, rows),
+            "Exited": np.arange(rows) % 2,
+        }
+    )
 
 
 def test_prepare_data_normal(tmp_path, monkeypatch):
@@ -101,5 +103,5 @@ def test_predict_normal(tmp_path, monkeypatch):
     model = train_model(X, y)
     joblib.dump(model, tmp_path / "model.joblib")
 
-    preds = predict(X[:2], str(tmp_path / "model.joblib"))
+    preds = predict(X[:2], model_path=str(tmp_path / "model.joblib"))
     assert len(preds) == 2
