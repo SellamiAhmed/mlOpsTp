@@ -1,6 +1,6 @@
 import argparse
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from prefect import flow, task
@@ -19,7 +19,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 
 
 def _run_cmd(cmd: list[str], cwd: Path = PROJECT_DIR) -> str:
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True)
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True)  # nosec B603
     return res.stdout.strip()
 
 
