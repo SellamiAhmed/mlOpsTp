@@ -14,7 +14,13 @@ from model_pipeline import (
     train_model,
 )
 
-TARGET_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
+TARGET_FILES = [
+    "model_pipeline.py",
+    "main.py",
+    "pipeline_prefect.py",
+    "app.py",
+    "streamlit_app.py",
+]
 PROJECT_DIR = Path(__file__).resolve().parent
 
 
@@ -48,7 +54,7 @@ def install_deps_task(requirements_file: str = "requirements.txt"):
 @task(name="Format Code (black)")
 def format_code_task():
     """Formate uniquement les fichiers clés du projet avec black."""
-    _run_cmd([sys.executable, "-m", "black", *TARGET_FILES])
+    _run_cmd([sys.executable, "-m", "black", "--line-length=100", *TARGET_FILES])
     return "Code formatted."
 
 
@@ -80,9 +86,23 @@ def prepare_data_task(data_path: str = "Churn_Modelling.csv"):
 
 
 @task(name="Train Model")
-def train_model_task(x_train, y_train):
-    """Entraîne le modèle RandomForest."""
-    return train_model(x_train, y_train)
+def train_model_task(
+    x_train,
+    y_train,
+    n_estimators: int = 100,
+    max_depth: int | None = None,
+    run_name: str | None = None,
+    log_to_mlflow: bool = True,
+):
+    """Entraîne le modèle RandomForest et retourne (model, run_id)."""
+    return train_model(
+        x_train,
+        y_train,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        run_name=run_name,
+        log_to_mlflow=log_to_mlflow,
+    )
 
 
 @task(name="Save Model")
@@ -99,16 +119,61 @@ def load_model_task(model_path: str = "model.joblib"):
 
 
 @task(name="Evaluate Model")
-def evaluate_model_task(model, x_test, y_test):
-    """Évalue l'accuracy du modèle."""
-    return evaluate_model(model, x_test, y_test)
+def evaluate_model_task(model, x_test, y_test, run_id: str | None = None):
+    """Évalue le modèle et journalise les métriques/artefacts sur le run MLflow."""
+    return evaluate_model(model, x_test, y_test, run_id=run_id)
 
 
 @task(name="Predict")
 def predict_task(features, model_path: str = "model.joblib"):
     """Produit des prédictions à partir du modèle sauvegardé."""
-    preds = predict(features, model_path)
+    preds = predict(features, model_path=model_path)
     return preds.tolist() if hasattr(preds, "tolist") else preds
+
+
+@task(name="Start FastAPI Server")
+def start_api_task(host: str = "127.0.0.1", port: int = 8000):
+    """Lance le serveur FastAPI avec Uvicorn."""
+    subprocess.run(  # nosec B603
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app:app",
+            "--reload",
+            "--host",
+            host,
+            "--port",
+            str(port),
+        ],
+        cwd=PROJECT_DIR,
+        check=True,
+    )
+
+
+@task(name="Start MLflow Server")
+def start_mlflow_task(
+    backend_store_uri: str = "sqlite:///mlflow.db",
+    host: str = "127.0.0.1",
+    port: int = 5000,
+):
+    """Lance le serveur MLflow avec backend SQLite."""
+    subprocess.run(  # nosec B603
+        [
+            sys.executable,
+            "-m",
+            "mlflow",
+            "server",
+            "--backend-store-uri",
+            backend_store_uri,
+            "--host",
+            host,
+            "--port",
+            str(port),
+        ],
+        cwd=PROJECT_DIR,
+        check=True,
+    )
 
 
 @task(name="Clean Artifacts")
@@ -148,14 +213,36 @@ def clean_flow():
     return clean_artifacts_task()
 
 
-@flow(name="train")
-def train_flow(data_path: str = "Churn_Modelling.csv", sync_git: bool = False):
-    """Préparation des données, entraînement et sauvegarde du modèle."""
+@flow(name="mlflow")
+def mlflow_flow(sync_git: bool = False):
+    """Lance le serveur MLflow."""
     if sync_git:
         sync_repo_task()
-    x_train, _, y_train, _ = prepare_data_task(data_path)
-    model = train_model_task(x_train, y_train)
-    return save_model_task(model)
+    start_mlflow_task()
+
+
+@flow(name="train")
+def train_flow(
+    data_path: str = "Churn_Modelling.csv",
+    n_estimators: int = 100,
+    max_depth: int | None = None,
+    run_name: str | None = None,
+    sync_git: bool = False,
+):
+    """Préparation, entraînement (avec tracking MLflow), sauvegarde et évaluation."""
+    if sync_git:
+        sync_repo_task()
+    x_train, x_test, y_train, y_test = prepare_data_task(data_path)
+    model, run_id = train_model_task(
+        x_train,
+        y_train,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        run_name=run_name,
+    )
+    save_model_task(model)
+    evaluate_model_task(model, x_test, y_test, run_id=run_id)
+    return run_id
 
 
 @flow(name="evaluate")
@@ -177,8 +264,22 @@ def predict_flow(data_path: str = "Churn_Modelling.csv", sync_git: bool = False)
     return predict_task(x_test)
 
 
+@flow(name="api")
+def api_flow(sync_git: bool = False):
+    """Lance le service REST FastAPI via Uvicorn."""
+    if sync_git:
+        sync_repo_task()
+    start_api_task()
+
+
 @flow(name="all")
-def all_flow(data_path: str = "Churn_Modelling.csv", sync_git: bool = True):
+def all_flow(
+    data_path: str = "Churn_Modelling.csv",
+    n_estimators: int = 100,
+    max_depth: int | None = None,
+    run_name: str | None = None,
+    sync_git: bool = True,
+):
     """Pipeline complet : sync Git, contrôle code, préparation, entraînement,
     sauvegarde et évaluation."""
     if sync_git:
@@ -189,10 +290,16 @@ def all_flow(data_path: str = "Churn_Modelling.csv", sync_git: bool = True):
     run_unit_tests_task()
 
     x_train, x_test, y_train, y_test = prepare_data_task(data_path)
-    model = train_model_task(x_train, y_train)
+    model, run_id = train_model_task(
+        x_train,
+        y_train,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
+        run_name=run_name,
+    )
     save_model_task(model)
     loaded = load_model_task()
-    return evaluate_model_task(loaded, x_test, y_test)
+    return evaluate_model_task(loaded, x_test, y_test, run_id=run_id)
 
 
 FLOW_MAP = {
@@ -203,6 +310,8 @@ FLOW_MAP = {
     "install": install_flow,
     "clean": clean_flow,
     "code": code_flow,
+    "api": api_flow,
+    "mlflow": mlflow_flow,
 }
 
 
@@ -215,12 +324,39 @@ def main():
         help="Flow à exécuter",
     )
     parser.add_argument(
+        "--n-estimators",
+        type=int,
+        default=100,
+        help="Nombre d'arbres pour RandomForestClassifier",
+    )
+    parser.add_argument(
+        "--max-depth",
+        type=int,
+        default=None,
+        help="Profondeur maximale des arbres (optionnel)",
+    )
+    parser.add_argument(
+        "--run-name",
+        type=str,
+        default=None,
+        help="Nom explicite du run MLflow",
+    )
+    parser.add_argument(
         "--no-sync",
         action="store_true",
         help="Désactive la synchronisation Git au démarrage",
     )
     args = parser.parse_args()
-    FLOW_MAP[args.flow](sync_git=not args.no_sync)
+
+    if args.flow in {"train", "all"}:
+        FLOW_MAP[args.flow](
+            n_estimators=args.n_estimators,
+            max_depth=args.max_depth,
+            run_name=args.run_name,
+            sync_git=not args.no_sync,
+        )
+    else:
+        FLOW_MAP[args.flow](sync_git=not args.no_sync)
 
 
 if __name__ == "__main__":

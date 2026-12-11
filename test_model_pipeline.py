@@ -2,6 +2,8 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+
+import model_pipeline
 from model_pipeline import (
     evaluate_model,
     load_model,
@@ -10,6 +12,17 @@ from model_pipeline import (
     save_model,
     train_model,
 )
+
+
+class _DummyRun:
+    def __init__(self, run_id: str = "test-run-id"):
+        self.info = type("Info", (), {"run_id": run_id})()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
 
 
 def _sample_churn_df(rows: int = 20) -> pd.DataFrame:
@@ -38,7 +51,10 @@ def test_prepare_data_normal(tmp_path, monkeypatch):
     csv_path = tmp_path / "churn.csv"
     _sample_churn_df(20).to_csv(csv_path, index=False)
 
-    x_train, x_test, y_train, y_test = prepare_data(str(csv_path))
+    x_train, x_test, y_train, y_test = prepare_data(
+        str(csv_path),
+        scaler_path=str(tmp_path / "scaler.joblib"),
+    )
     assert x_train.shape[0] == 16
     assert x_test.shape[0] == 4
     assert len(y_train) == 16 and len(y_test) == 4
@@ -53,28 +69,55 @@ def test_prepare_data_edge_missing_file():
 def test_train_model_normal():
     X = np.array([[0.1, 1.2], [0.2, 1.1], [2.5, 3.1], [2.8, 2.9], [0.3, 1.0], [2.6, 3.0]])
     y = np.array([0, 0, 1, 1, 0, 1])
-    model = train_model(X, y)
+    model, run_id = train_model(X, y, log_to_mlflow=False)
     preds = model.predict(X)
+    assert run_id is None
     assert len(preds) == len(y)
 
 
 def test_train_model_edge_empty_data():
     with pytest.raises(ValueError):
-        train_model(np.empty((0, 2)), np.array([]))
+        train_model(np.empty((0, 2)), np.array([]), log_to_mlflow=False)
 
 
 def test_evaluate_model_normal():
     X = np.array([[1.0, 2.0], [3.0, 4.0]])
     y = np.array([0, 1])
-    model = train_model(np.vstack([X, X]), np.concatenate([y, y]))
+    model, _ = train_model(np.vstack([X, X]), np.concatenate([y, y]), log_to_mlflow=False)
     acc = evaluate_model(model, X, y)
     assert 0.0 <= acc <= 1.0
+
+
+def test_evaluate_model_with_mlflow_run_id(tmp_path, monkeypatch):
+    logged_metrics = {}
+    logged_artifacts = []
+
+    monkeypatch.setattr(model_pipeline.mlflow, "start_run", lambda run_id=None: _DummyRun(run_id))
+    monkeypatch.setattr(
+        model_pipeline.mlflow,
+        "log_metrics",
+        lambda metrics: logged_metrics.update(metrics),
+    )
+    monkeypatch.setattr(
+        model_pipeline.mlflow,
+        "log_artifact",
+        lambda path: logged_artifacts.append(path),
+    )
+
+    X = np.array([[1.0, 2.0], [3.0, 4.0]])
+    y = np.array([0, 1])
+    model, _ = train_model(np.vstack([X, X]), np.concatenate([y, y]), log_to_mlflow=False)
+    acc = evaluate_model(model, X, y, run_id="run-123", artifact_dir=str(tmp_path / "artifacts"))
+
+    assert 0.0 <= acc <= 1.0
+    assert "accuracy" in logged_metrics and "f1_score" in logged_metrics
+    assert len(logged_artifacts) == 1
 
 
 def test_evaluate_model_edge_mismatched_lengths():
     X = np.array([[1.0, 2.0], [3.0, 4.0]])
     y = np.array([0, 1])
-    model = train_model(np.vstack([X, X]), np.concatenate([y, y]))
+    model, _ = train_model(np.vstack([X, X]), np.concatenate([y, y]), log_to_mlflow=False)
     with pytest.raises(ValueError):
         evaluate_model(model, X, np.array([0]))
 
@@ -82,7 +125,7 @@ def test_evaluate_model_edge_mismatched_lengths():
 def test_save_and_load_model_normal(tmp_path):
     X = np.array([[0.0, 1.0], [1.0, 0.0], [0.2, 0.8], [0.9, 0.1]])
     y = np.array([0, 1, 0, 1])
-    model = train_model(X, y)
+    model, _ = train_model(X, y, log_to_mlflow=False)
     path = tmp_path / "model.joblib"
 
     save_model(model, str(path))
@@ -100,7 +143,7 @@ def test_predict_normal(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     X = np.array([[0.0, 1.0], [1.0, 0.0], [0.1, 0.9], [0.8, 0.2]])
     y = np.array([0, 1, 0, 1])
-    model = train_model(X, y)
+    model, _ = train_model(X, y, log_to_mlflow=False)
     joblib.dump(model, tmp_path / "model.joblib")
 
     preds = predict(X[:2], model_path=str(tmp_path / "model.joblib"))

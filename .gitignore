@@ -16,3 +16,7 @@ __pycache__/
 .env
 *.key
 *.pem
+mlflow.db
+mlruns/
+mlartifacts/
+mlflow.log

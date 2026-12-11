@@ -7,6 +7,7 @@ from pipeline_prefect import (
     code_flow,
     evaluate_flow,
     install_flow,
+    mlflow_flow,
     predict_flow,
     train_flow,
 )
@@ -16,20 +17,21 @@ def main() -> None:
     deployments = [
         all_flow.to_deployment(
             name="all-daily-0200-tunis",
-            schedule=CronSchedule(cron="0 2 * * *", timezone="Africa/Tunis"),
+            schedules=[CronSchedule(cron="0 2 * * *", timezone="Africa/Tunis")],
         ),
         train_flow.to_deployment(
             name="train-monday-0300-tunis",
-            schedule=CronSchedule(cron="0 3 * * 1", timezone="Africa/Tunis"),
+            schedules=[CronSchedule(cron="0 3 * * 1", timezone="Africa/Tunis")],
         ),
         predict_flow.to_deployment(
             name="predict-hourly-tunis",
-            schedule=CronSchedule(cron="0 * * * *", timezone="Africa/Tunis"),
+            schedules=[CronSchedule(cron="0 * * * *", timezone="Africa/Tunis")],
         ),
         evaluate_flow.to_deployment(name="evaluate-on-demand"),
         install_flow.to_deployment(name="install-on-demand"),
         clean_flow.to_deployment(name="clean-on-demand"),
         code_flow.to_deployment(name="code-on-demand"),
+        mlflow_flow.to_deployment(name="mlflow-on-demand"),
     ]
     serve(*deployments)
 

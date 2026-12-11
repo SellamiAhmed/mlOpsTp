@@ -16,9 +16,7 @@ def main():
     parser.add_argument("--evaluate", action="store_true", help="Evaluate the model")
     parser.add_argument("--save", action="store_true", help="Save the model")
     parser.add_argument("--load", action="store_true", help="Load the model")
-    parser.add_argument(
-        "--predict", action="store_true", help="Run predictions on test set"
-    )
+    parser.add_argument("--predict", action="store_true", help="Run predictions on test set")
 
     args = parser.parse_args()
 
